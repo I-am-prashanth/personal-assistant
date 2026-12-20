@@ -1,6 +1,5 @@
-
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 function getTodayIndia() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -8,19 +7,16 @@ function getTodayIndia() {
   }).format(new Date());
 }
 
-const allowedFields = [
-  "calories",
-  "protein_g",
-  "carbs_g",
-  
-] as const;
+const allowedFields = ["calories", "protein_g", "carbs_g"] as const;
 
 export async function GET(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const { searchParams } = new URL(request.url);
     const date = searchParams.get("date") || getTodayIndia();
 
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabase
       .from("food_logs")
       .select("*")
       .eq("date", date)
@@ -38,7 +34,6 @@ export async function GET(request: Request) {
     );
   } catch (error) {
     console.error("Food GET error:", error);
-
     return NextResponse.json(
       { error: "Failed to fetch food data" },
       { status: 500 }
@@ -48,6 +43,8 @@ export async function GET(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const body = await request.json();
     const date = body.date || getTodayIndia();
 
@@ -66,7 +63,17 @@ export async function PUT(request: Request) {
       );
     }
 
-    const { data, error } = await supabaseAdmin
+    for (const field of allowedFields) {
+      const value = updates[field];
+      if (value !== undefined && (!Number.isInteger(value) || Number(value) < 0)) {
+        return NextResponse.json(
+          { error: `${field} must be a non-negative integer` },
+          { status: 400 }
+        );
+      }
+    }
+
+    const { data, error } = await supabase
       .from("food_logs")
       .upsert(updates, { onConflict: "date" })
       .select()
@@ -77,50 +84,8 @@ export async function PUT(request: Request) {
     return NextResponse.json(data);
   } catch (error) {
     console.error("Food PUT error:", error);
-
     return NextResponse.json(
       { error: "Failed to update food data" },
-      { status: 500 }
-    );
-  }
-}
-
-
-export async function PATCH(request: Request) {
-  try {
-
-    const { searchParams } = new URL(request.url);
-    const fasting = searchParams.get("fasting") || false;
-    const date =  getTodayIndia();
-
-     if (fasting !== "true" && fasting !== "false") {
-      return NextResponse.json(
-        { error: "fasting must be true or false" },
-        { status: 400 }
-      );
-    }
-
-
-    const updates = {
-  date,
-  fasting: fasting,
-  
-  // running_meters: -1,
-};
-
-const { data, error } = await supabaseAdmin
-  .from("food_logs")
-  .upsert(updates, { onConflict: "date" })
-  .select()
-  .single();
-
-    if (error) throw error;
-
-    return NextResponse.json(data);
-  } catch (error) {
-    console.error("Daily goals PUT error:", error);
-    return NextResponse.json(
-      { error: "Failed to update daily goals" },
       { status: 500 }
     );
   }

@@ -1,112 +1,94 @@
-
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
 
-function getTodayIndia() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-  }).format(new Date());
-}
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const allowedFields = [
-  "calories",
-  "protein_g",
-  "carbs_g",
-  
-] as const;
-
+// GET /api/targets?date=YYYY-MM-DD&completed=true|false&dead_line=YYYY-MM-DD
 export async function GET(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const { searchParams } = new URL(request.url);
     const date = searchParams.get("date");
     const completed = searchParams.get("completed");
     const deadLine = searchParams.get("dead_line");
 
-    let query = supabaseAdmin
-  .from("targets")
-  .select("*");
+    let query = supabase.from("targets").select("*");
 
-// Apply filters only when parameters are provided
-if (date !== null) {
-  query = query.eq("deadline", date);
-}
+    // Apply filters only when the parameter is provided
+    if (date !== null) query = query.eq("deadline", date);
+    if (completed !== null) query = query.eq("is_completed", completed === "true");
+    if (deadLine !== null) query = query.lte("deadline", deadLine);
 
-if (completed !== null) {
-  query = query.eq("is_completed", completed === "true");
-}
+    const { data, error } = await query.order("deadline", { ascending: true });
 
-if (deadLine !== null) {
-  query = query.lte("deadline", deadLine);
-}
+    if (error) throw error;
 
-const { data, error } = await query;
-
-if (error) throw error;
-
-return NextResponse.json(data);
-    
-
-    
-
-
+    return NextResponse.json(data ?? []);
   } catch (error) {
-    console.error("Food GET error:", error);
-
+    console.error("Targets GET error:", error);
     return NextResponse.json(
-      { error: "Failed to fetch food data" },
+      { error: "Failed to fetch targets" },
       { status: 500 }
     );
   }
 }
 
-
-
+// POST /api/targets  body: { title, description?, deadline }
 export async function POST(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const body = await request.json();
-    // const date = body.date || getTodayIndia();
-
-    console.log("Received target body:", body);
-
-    const { title, description, deadline } = body;
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    const deadline = body.deadline;
 
     if (!title || !deadline) {
       return NextResponse.json(
-        { error: "Title and deadline are required", received: body },
+        { error: "title and deadline are required" },
         { status: 400 }
       );
     }
 
-    const { data, error } = await supabaseAdmin
-  .from("targets")
-  .insert({
-    title: body.title,
-    description: body.description,
-    deadline: body.deadline,
-    is_completed: false,
-  })
-  .select()
-  .single();
+    if (typeof deadline !== "string" || !DATE_RE.test(deadline)) {
+      return NextResponse.json(
+        { error: "deadline must be a date in YYYY-MM-DD format" },
+        { status: 400 }
+      );
+    }
 
-if (error) throw error;
+    const { data, error } = await supabase
+      .from("targets")
+      .insert({
+        title,
+        description,
+        deadline,
+        is_completed: false,
+      })
+      .select()
+      .single();
 
-return NextResponse.json(data);
+    if (error) throw error;
+
+    return NextResponse.json(data, { status: 201 });
   } catch (error) {
-    console.error("Food PUT error:", error);
-
+    console.error("Targets POST error:", error);
     return NextResponse.json(
-      { error: "Failed to update target data" },
+      { error: "Failed to add target" },
       { status: 500 }
     );
   }
 }
 
+// PUT /api/targets?id=...  body: any of { title, description, deadline, is_completed }
 export async function PUT(request: Request) {
   try {
-    const body = await request.json();
-    const { id, deadline, title, description } = body;
+    const supabase = getSupabaseAdmin();
 
-    // ID is mandatory
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+
     if (!id) {
       return NextResponse.json(
         { error: "Target ID is required" },
@@ -114,12 +96,22 @@ export async function PUT(request: Request) {
       );
     }
 
-    // Build updates dynamically
-    const updates: Record<string, string> = {};
+    const body = await request.json();
+    const updates: Record<string, string | boolean> = {};
 
-    if (deadline !== undefined) updates.deadline = deadline;
-    if (title !== undefined) updates.title = title;
-    if (description !== undefined) updates.description = description;
+    if (body.title !== undefined) updates.title = String(body.title).trim();
+    if (body.description !== undefined) updates.description = String(body.description).trim();
+    if (body.is_completed !== undefined) updates.is_completed = Boolean(body.is_completed);
+
+    if (body.deadline !== undefined) {
+      if (typeof body.deadline !== "string" || !DATE_RE.test(body.deadline)) {
+        return NextResponse.json(
+          { error: "deadline must be a date in YYYY-MM-DD format" },
+          { status: 400 }
+        );
+      }
+      updates.deadline = body.deadline;
+    }
 
     if (Object.keys(updates).length === 0) {
       return NextResponse.json(
@@ -128,41 +120,25 @@ export async function PUT(request: Request) {
       );
     }
 
-    // Check target exists
-    const { data: existingTarget, error: checkError } =
-      await supabaseAdmin
-        .from("targets")
-        .select("id")
-        .eq("id", id)
-        .maybeSingle();
+    const { data, error } = await supabase
+      .from("targets")
+      .update(updates)
+      .eq("id", id)
+      .select()
+      .maybeSingle();
 
-    if (checkError) throw checkError;
+    if (error) throw error;
 
-    if (!existingTarget) {
+    if (!data) {
       return NextResponse.json(
         { error: "Target not found" },
         { status: 404 }
       );
     }
 
-    // Update only provided fields
-    const { data, error } = await supabaseAdmin
-      .from("targets")
-      .update(updates)
-      .eq("id", id)
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    return NextResponse.json({
-      message: "Target updated successfully",
-      data,
-    });
-
+    return NextResponse.json(data);
   } catch (error) {
-    console.error("Target PUT error:", error);
-
+    console.error("Targets PUT error:", error);
     return NextResponse.json(
       { error: "Failed to update target" },
       { status: 500 }
@@ -170,45 +146,42 @@ export async function PUT(request: Request) {
   }
 }
 
-
+// DELETE /api/targets?id=...
 export async function DELETE(request: Request) {
   try {
-        const { searchParams } = new URL(request.url);
+    const supabase = getSupabaseAdmin();
+
+    const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
 
-        if (id == null ) {
-          return NextResponse.json(
-            { error: "Valid id is reuired or target not exist" },
-            { status: 400 }
-          );
-        }
+    if (!id) {
+      return NextResponse.json(
+        { error: "Target ID is required" },
+        { status: 400 }
+      );
+    }
 
-        const { data, error } = await supabaseAdmin
-  .from("targets")
-  .delete()
-  .eq("id", id)
-  .select()
-  .single();
+    const { data, error } = await supabase
+      .from("targets")
+      .delete()
+      .eq("id", id)
+      .select()
+      .maybeSingle();
 
-if (error) {
-  console.error("Target DELETE error:", error);
+    if (error) throw error;
 
-  return NextResponse.json(
-    { error: error.message },
-    { status: 500 }
-  );
-}
+    if (!data) {
+      return NextResponse.json(
+        { error: "Target not found" },
+        { status: 404 }
+      );
+    }
 
-return NextResponse.json({
-  message: "Target deleted successfully",
-  data,
-});
-
-        return NextResponse.json(data);
+    return NextResponse.json({ message: "Target deleted successfully", data });
   } catch (error) {
-    console.error("Target DELETE error:", error);
+    console.error("Targets DELETE error:", error);
     return NextResponse.json(
-      { error: "Failed to update daily goals" },
+      { error: "Failed to delete target" },
       { status: 500 }
     );
   }

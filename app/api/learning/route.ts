@@ -1,6 +1,7 @@
-
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
+
+const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
 function getTodayIndia() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -8,154 +9,84 @@ function getTodayIndia() {
   }).format(new Date());
 }
 
+// GET /api/learning?date=YYYY-MM-DD (defaults to today) -> array of entries
 export async function GET(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const { searchParams } = new URL(request.url);
-    // const { searchParams } = new URL(request.url);
     const date = searchParams.get("date") || getTodayIndia();
 
-const { data, error } = await supabaseAdmin
-  .from("learning_entries")
-  .select("*")
-  .eq("date", date);
+    const { data, error } = await supabase
+      .from("learning_entries")
+      .select("*")
+      .eq("date", date)
+      .order("created_at", { ascending: true });
 
-if (error) throw error;
+    if (error) throw error;
 
-return NextResponse.json(data);
-
-
+    return NextResponse.json(data ?? []);
   } catch (error) {
-    console.error("Food GET error:", error);
-
+    console.error("Learning GET error:", error);
     return NextResponse.json(
-      { error: "Failed to fetch food data" },
+      { error: "Failed to fetch learning entries" },
       { status: 500 }
     );
   }
 }
 
+// POST /api/learning  body: { type, title, hours, description, date? }
 export async function POST(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const body = await request.json();
-    // const date = body.date || getTodayIndia();
+    const { type, title, hours, description } = body;
+    const date = body.date || getTodayIndia();
 
-    console.log("Received target body:", body);
-
-    const {  type, title,description ,hours} = body;
-    let {date}=body;
-
-    if(!date){
-        date=getTodayIndia()
-    }
-
-    if (!title || !type || !description) {
+    if (!type?.trim() || !title?.trim()) {
       return NextResponse.json(
-        { error: "Title and descrtion type required are required", received: body },
+        { error: "type and title are required" },
         { status: 400 }
       );
     }
 
-    const { data, error } = await supabaseAdmin
-  .from("learning_entries")
-  .insert({
-    title: title,
-    description: description,
-    date: date,
-    type: type,
-    hours:hours
-  })
-  .select()
-  .single();
-
-    if (error) throw error;
-
-    return NextResponse.json(data);
-    } catch (error) {
-        console.error("Food PUT error:", error);
-        // console.log("Received learning body:", body);
-console.error("Learning POST error:", error);
-
-        return NextResponse.json(
-        { error: "Failed to update target data" },
-        { status: 500 }
-        );
-    }
-}
-
-export async function PUT(request: Request) {
-  try {
-    const body = await request.json();
-    const { id, hours, title, description } = body;
-
-
-    // ID is mandatory
-    if (!id) {
+    if (typeof hours !== "string" || !TIME_RE.test(hours)) {
       return NextResponse.json(
-        { error: "learning ID is required" },
+        { error: "hours must be a time in HH:mm format" },
         { status: 400 }
       );
     }
 
-    // Build updates dynamicallyid
-    const updates: Record<string, string> = {};
-    console.log(id,hours,title,description)
-
-    if (hours !== undefined) updates.hours = hours;
-    if (title !== undefined) updates.title = title;
-    if (description !== undefined) updates.description = description;
-
-    if (Object.keys(updates).length === 0) {
-      return NextResponse.json(
-        { error: "At least one field is required to update" },
-        { status: 400 }
-      );
-    }
-
-    // Check target exists
-    const { data: existingTarget, error: checkError } =
-      await supabaseAdmin
-        .from("learning_entries")
-        .select("id")
-        .eq("id", id)
-        .maybeSingle();
-
-    if (checkError) throw checkError;
-
-    if (!existingTarget) {
-      return NextResponse.json(
-        { error: "Target not found" },
-        { status: 404 }
-      );
-    }
-
-    // Update only provided fields
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabase
       .from("learning_entries")
-      .update(updates)
-      .eq("id", id)
+      .insert({
+        date,
+        type: type.trim(),
+        title: title.trim(),
+        hours,
+        description: (description ?? "").trim(),
+      })
       .select()
       .single();
 
     if (error) throw error;
 
-    return NextResponse.json({
-      message: "learning updated successfully",
-      data,
-    });
-
+    return NextResponse.json(data, { status: 201 });
   } catch (error) {
-    console.error("learning PUT error:", error);
-
+    console.error("Learning POST error:", error);
     return NextResponse.json(
-      { error: "Failed to update learning" },
+      { error: "Failed to add learning entry" },
       { status: 500 }
     );
   }
 }
 
-
-export async function DELETE(request: Request) {
+// PUT /api/learning?id=...  body: any of { type, title, hours, description }
+export async function PUT(request: Request) {
   try {
+    const supabase = getSupabaseAdmin();
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
 
@@ -166,7 +97,71 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const { data, error } = await supabaseAdmin
+    const body = await request.json();
+    const updates: Record<string, string> = {};
+
+    if (body.type !== undefined) updates.type = String(body.type).trim();
+    if (body.title !== undefined) updates.title = String(body.title).trim();
+    if (body.description !== undefined) updates.description = String(body.description).trim();
+    if (body.hours !== undefined) {
+      if (typeof body.hours !== "string" || !TIME_RE.test(body.hours)) {
+        return NextResponse.json(
+          { error: "hours must be a time in HH:mm format" },
+          { status: 400 }
+        );
+      }
+      updates.hours = body.hours;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json(
+        { error: "At least one field is required to update" },
+        { status: 400 }
+      );
+    }
+
+    const { data, error } = await supabase
+      .from("learning_entries")
+      .update(updates)
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (!data) {
+      return NextResponse.json(
+        { error: "Learning entry not found" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json(data);
+  } catch (error) {
+    console.error("Learning PUT error:", error);
+    return NextResponse.json(
+      { error: "Failed to update learning entry" },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE /api/learning?id=...
+export async function DELETE(request: Request) {
+  try {
+    const supabase = getSupabaseAdmin();
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+
+    if (!id) {
+      return NextResponse.json(
+        { error: "Learning ID is required" },
+        { status: 400 }
+      );
+    }
+
+    const { data, error } = await supabase
       .from("learning_entries")
       .delete()
       .eq("id", id)
@@ -182,13 +177,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    return NextResponse.json({
-      message: "Learning entry deleted successfully",
-      data,
-    });
+    return NextResponse.json({ message: "Learning entry deleted", data });
   } catch (error) {
     console.error("Learning DELETE error:", error);
-
     return NextResponse.json(
       { error: "Failed to delete learning entry" },
       { status: 500 }
