@@ -186,3 +186,41 @@ export async function DELETE(request: Request) {
     );
   }
 }
+
+
+
+
+// PATCH /api/targets  body: { id, completed }
+export async function PATCH(request: Request) {
+  try {
+    const supabase = getSupabaseAdmin();
+
+    const body = await request.json();
+    const { id, completed } = body;
+
+    if (!id || typeof completed !== "boolean") {
+      return NextResponse.json(
+        { error: "id and completed (true or false) are required" },
+        { status: 400 }
+      );
+    }
+
+    const { data, error } = await supabase
+      .from("targets")
+      .update({ is_completed: completed })
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (!data) {
+      return NextResponse.json({ error: "Target not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(data);
+  } catch (error) {
+    console.error("Targets PATCH error:", error);
+    return NextResponse.json({ error: "Failed to update target" }, { status: 500 });
+  }
+}

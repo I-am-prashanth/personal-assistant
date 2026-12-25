@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 type Row = {
-  wake_up_time: string;
-  meditation_seconds: number;
-  sleep_time: string;
-  water_ml: number;
-  reading_books: number;
+  wake_up_time: string | null;
+  meditation_seconds: number | null;
+  sleep_time: string | null;
+  water_ml: number | null;
+  reading_books: number | null;
 };
 
 type HabitId = "wake-up" | "meditation" | "bedtime" | "water" | "reading";
@@ -41,9 +41,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /* ---------- database row <-> display value ---------- */
 // Accepts "5:35", "05:35:00" or "05:35:00.000" and returns "05:35", or null if invalid
-function normalizeTime(v: string): string | null {
+function normalizeTime(v: string | null | undefined): string | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+
   const m = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(v.trim());
+
   if (!m) return null;
+
   return `${pad(Number(m[1]))}:${m[2]}`;
 }
 
@@ -51,14 +55,20 @@ function rowToDisplay(row: Row, id: HabitId): string {
   switch (id) {
     case "wake-up":
       return normalizeTime(row.wake_up_time) ?? "00:00";
+
     case "bedtime":
       return normalizeTime(row.sleep_time) ?? "00:00";
-    case "meditation":
-      return `${Math.floor(row.meditation_seconds / 60)}:${pad(row.meditation_seconds % 60)}`;
+
+    case "meditation": {
+      const seconds = row.meditation_seconds ?? 0;
+      return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
+    }
+
     case "water":
-      return (row.water_ml / 1000).toFixed(2);
+      return ((row.water_ml ?? 0) / 1000).toFixed(2);
+
     case "reading":
-      return String(row.reading_books);
+      return String(row.reading_books ?? 0);
   }
 }
 
